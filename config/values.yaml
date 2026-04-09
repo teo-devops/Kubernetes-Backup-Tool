@@ -1,0 +1,115 @@
+# ==========================================
+# VELERO + EXTERNAL MINIO — values.yaml
+# ==========================================
+# This file configures Velero to use an external MinIO instance
+# as the backup storage backend (S3-compatible).
+# Tested with: Velero v1.13+, Helm chart vmware-tanzu/velero
+# ==========================================
+
+# ==========================================
+# 1. PLUGINS
+# ==========================================
+# The AWS plugin is required to communicate with MinIO (S3-compatible API).
+initContainers:
+  - name: velero-plugin-for-aws
+    image: velero/velero-plugin-for-aws:v1.9.0
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+
+# ==========================================
+# 2. BACKUP STORAGE LOCATION (MinIO)
+# ==========================================
+configuration:
+  backupStorageLocation:
+    - name: default
+      provider: aws
+      # Bucket must exist in MinIO before deploying
+      bucket: velero
+      config:
+        region: minio                          # Can be any string for MinIO
+        s3ForcePathStyle: "true"               # Required for MinIO
+        s3Url: http://<MINIO_IP>:<PORT>        # MinIO internal/cluster URL
+        publicUrl: http://<MINIO_IP>:<PORT>    # MinIO URL accessible from clients
+
+  # volumeSnapshotLocation is intentionally empty:
+  # - We use fsBackup (file-system level) via Node Agent instead of CSI snapshots
+  # - This works for Longhorn, local-path, NFS, and most baremetal setups
+  # - CSI snapshots (EnableCSI) would conflict with defaultVolumesToFsBackup
+  volumeSnapshotLocation: []
+
+# ==========================================
+# 3. CREDENTIALS
+# ==========================================
+# MinIO access credentials. Replace with your actual values.
+# For production, consider using a Kubernetes Secret instead.
+credentials:
+  useSecret: true
+  secretContents:
+    cloud: |
+      [default]
+      aws_access_key_id=<MINIO_ACCESS_KEY>
+      aws_secret_access_key=<MINIO_SECRET_KEY>
+
+# ==========================================
+# 4. NODE AGENT (fsBackup)
+# ==========================================
+# The Node Agent runs as a DaemonSet on every node.
+# It reads pod volumes directly from disk and streams them to MinIO.
+# Required when using defaultVolumesToFsBackup: true.
+deployNodeAgent: true
+
+nodeAgent:
+  # Standard kubelet pod path — works for kubeadm, k3s (with override), RKE2
+  podVolumePath: /var/lib/kubelet/pods
+  # If using k3s, change to:
+  # podVolumePath: /var/lib/rancher/k3s/agent/kubelet/pods
+
+# ==========================================
+# 5. BACKUP SCHEDULES
+# ==========================================
+# Two schedules are provided as a recommended pattern:
+#   - apps-backup: Full backup of application namespaces (data + config)
+#   - cluster-config: Lightweight daily backup of cluster-level resources
+#
+# Adjust namespaces, schedules and TTLs to match your environment.
+
+schedules:
+
+  # --- Application Backup (Weekly) ---
+  # Backs up PVCs using fsBackup via Node Agent.
+  # Suitable for stateful workloads (databases, file storage, etc.)
+  apps-backup:
+    disabled: false
+    schedule: "0 2 * * 0"       # Every Sunday at 02:00 AM
+    template:
+      ttl: "336h"               # Retention: 14 days
+      snapshotVolumes: false    # Disable CSI/cloud snapshots
+      defaultVolumesToFsBackup: true  # Use Node Agent (fsBackup) for PVCs
+      includedNamespaces:
+        - my-app
+        - another-app
+        # Add your application namespaces here
+      excludedNamespaces:
+        - kube-system
+        - monitoring
+        # Add namespaces to exclude
+
+  # --- Cluster Config Backup (Daily) ---
+  # Backs up cluster-level resources: CRDs, ClusterRoles, StorageClasses, etc.
+  # Does NOT back up application PVC data (use apps-backup for that).
+  cluster-config:
+    disabled: false
+    schedule: "0 3 * * *"      # Every day at 03:00 AM
+    template:
+      ttl: "720h"              # Retention: 30 days
+      snapshotVolumes: false
+      defaultVolumesToFsBackup: false  # No PVC data — config only
+      includeClusterResources: true    # Include CRDs, ClusterRoles, etc.
+      includedNamespaces:
+        - "*"                  # All namespaces by default
+      excludedNamespaces:
+        - my-app
+        - another-app
+        # Exclude namespaces already covered by apps-backup
+        - monitoring
