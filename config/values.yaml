@@ -3,16 +3,18 @@
 # ==========================================
 # This file configures Velero to use an external MinIO instance
 # as the backup storage backend (S3-compatible).
-# Tested with: Velero v1.13+, Helm chart vmware-tanzu/velero
+# Pinned for: Helm chart vmware-tanzu/velero 12.2.5 (Velero 1.18.2) and
+# velero-plugin-for-aws v1.14.5. Upgrade chart and plugin in the same change.
 # ==========================================
 
 # ==========================================
 # 1. PLUGINS
 # ==========================================
-# The AWS plugin is required to communicate with MinIO (S3-compatible API).
+# The AWS plugin is required to talk to any S3-compatible store.
+# Plugin v1.14.x matches Velero 1.18.x; v1.15.x matches Velero 1.19.x.
 initContainers:
   - name: velero-plugin-for-aws
-    image: velero/velero-plugin-for-aws:v1.9.0
+    image: velero/velero-plugin-for-aws:v1.14.5
     volumeMounts:
       - mountPath: /target
         name: plugins
@@ -29,6 +31,8 @@ configuration:
       config:
         region: minio                          # Can be any string for MinIO
         s3ForcePathStyle: "true"               # Required for MinIO
+        # Prefer https: backups carry all your application data. With a
+        # self-signed certificate, set caCert on this location.
         s3Url: http://<MINIO_IP>:<PORT>        # MinIO internal/cluster URL
         publicUrl: http://<MINIO_IP>:<PORT>    # MinIO URL accessible from clients
 
@@ -58,6 +62,10 @@ credentials:
 # It reads pod volumes directly from disk and streams them to MinIO.
 # Required when using defaultVolumesToFsBackup: true.
 deployNodeAgent: true
+# Kopia encrypts the backup repository with the password in the secret
+# velero-repo-credentials, which defaults to the same value in every installation.
+# Set your own before the FIRST backup: changing it later locks out older backups.
+# See https://velero.io/docs/v1.18/file-system-backup/
 
 nodeAgent:
   # Standard kubelet pod path — works for kubeadm, k3s (with override), RKE2
@@ -86,6 +94,8 @@ schedules:
       ttl: "336h"               # Retention: 14 days
       snapshotVolumes: false    # Disable CSI/cloud snapshots
       defaultVolumesToFsBackup: true  # Use Node Agent (fsBackup) for PVCs
+      # A namespace missing from this list gets no volume backup. Consider
+      # including "*" and excluding by label instead, and alert on gaps.
       includedNamespaces:
         - my-app
         - another-app
