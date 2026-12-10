@@ -2,6 +2,16 @@
 
 Deploy **Velero** on any Kubernetes cluster using an **external MinIO** instance as the S3-compatible backup backend.
 
+> [!WARNING]
+> **MinIO's community edition is no longer maintained.** The `minio/minio` repository was
+> archived in April 2026 and its last release is from October 2025; as of December 2026 its
+> container images cannot be pulled anonymously from Docker Hub or quay.io. Velero only needs an
+> S3 API, so this tool works unchanged against a maintained store such as
+> [SeaweedFS](https://github.com/seaweedfs/seaweedfs) (Apache-2.0, versioning and object lock),
+> Garage, or your NAS's S3 service. Velero 1.19 restoring from SeaweedFS 4.57 is rehearsed in
+> [this lab](https://teo-devops.github.io/platform-casebook/labs/velero-seaweedfs-restore/), and the
+> trade-offs are in [case 0002 of platform-casebook](https://teo-devops.github.io/platform-casebook/cases/0002-backup-target-and-restore/).
+
 This tool uses **fsBackup via Node Agent** — no cloud provider, no CSI snapshots required. Works on bare-metal, k3s, kubeadm, RKE2, and more.
 
 ---
@@ -161,6 +171,23 @@ velero schedule get
 # View logs
 velero backup logs my-manual-backup
 ```
+
+---
+
+## 🔒 Before you rely on it
+
+An `Available` backup location is not a tested backup. Before trusting this setup:
+
+- **Restore something.** `velero restore create --from-backup <backup> --namespace-mappings my-app:my-app-restore-test`
+  restores into a scratch namespace while the original keeps running. The time it takes is your RTO.
+- **Set your own repository password** before the first backup (see `config/values.yaml`, Node Agent section).
+- **Use https** to the store, and keep the store on hardware that the cluster does not run on.
+- **Keep a second copy** off-site with object lock. Velero does not support immutability on its own
+  bucket, so a separate job with its own credentials writes that copy.
+- **Check coverage:** the weekly schedule only covers the namespaces listed in it, and `cluster-config`
+  excludes them, so a namespace missing from both lists gets no backup.
+- **Pin versions together:** chart, Velero and AWS plugin follow the
+  [compatibility table](https://github.com/vmware-tanzu/velero-plugin-for-aws#compatibility).
 
 ---
 
